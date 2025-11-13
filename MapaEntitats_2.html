@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+  <meta charset="utf-8" />
+  <title>Entitats Terrassa</title>
+  <meta name="viewport" content="initial-scale=1,maximum-scale=1,user-scalable=no" />
+
+  <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet" />
+
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+    }
+
+    /* El mapa tiene que ocupar toda la pantalla y estar "debajo" de todo */
+    #map {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 100%;
+    }
+
+    /* Panel de controles pequeño en la esquina */
+    #controls {
+      position: absolute;
+      z-index: 1;
+      top: 10px;
+      left: 10px;
+      background: rgba(255, 255, 255, 0.9);
+      padding: 8px;
+      border-radius: 4px;
+      font-family: sans-serif;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+    }
+
+    #controls input,
+    #controls select {
+      display: block;
+      margin-bottom: 4px;
+      width: 220px;
+      font-size: 13px;
+    }
+
+    /* Estilo popup */
+    .popup-entitat h3 {
+      margin: 0 0 4px 0;
+      font-size: 16px;
+    }
+
+    .popup-entitat .popup-sub {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      margin-bottom: 6px;
+    }
+
+    .popup-entitat hr {
+      margin: 4px 0 6px 0;
+    }
+
+    .popup-entitat p {
+      margin: 2px 0;
+      font-size: 13px;
+    }
+
+    .popup-etiqueta {
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Controles SIEMPRE fuera del div del mapa -->
+  <div id="controls">
+    <input type="text" id="search" placeholder="Cercar per nom..." />
+    <select id="filter-territori">
+      <option value="">Tots els territoris</option>
+    </select>
+    <select id="filter-ambit">
+      <option value="">Tots els àmbits</option>
+    </select>
+  </div>
+
+  <div id="map"></div>
+
+  <script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
+  <script>
+    mapboxgl.accessToken = 'pk.eyJ1IjoicGF1YmVsbG9wZXJleiIsImEiOiJjbHdtNjhmcXMwY2d6MmlyejNycXRwZzVsIn0.2Wly8_VtO0BfDMgmfYfxNw';
+
+    const map = new mapboxgl.Map({
+      container: 'map',
+      style: 'mapbox://styles/mapbox/streets-v12',
+      center: [2.0089, 41.5610],
+      zoom: 12
+    });
+
+    map.addControl(new mapboxgl.NavigationControl());
+
+    const datasetURL =
+      'https://api.mapbox.com/datasets/v1/paubelloperez/cmhwhuutj00e21orwhetd92av/features?access_token='
+      + mapboxgl.accessToken;
+
+    let originalData = null;
+
+    map.on('load', () => {
+      fetch(datasetURL)
+        .then(res => res.json())
+        .then(data => {
+          originalData = data;
+
+          map.addSource('entitats_terrassa', {
+            type: 'geojson',
+            data: originalData
+          });
+
+          map.addLayer({
+            id: 'entitats_terrassa_punts',
+            type: 'circle',
+            source: 'entitats_terrassa',
+            paint: {
+              'circle-radius': 6,
+              'circle-color': '#ff5722',
+              'circle-stroke-width': 1,
+              'circle-stroke-color': '#ffffff'
+            }
+          });
+
+          // POPUP
+          map.on('click', 'entitats_terrassa_punts', (e) => {
+            const feature = e.features[0];
+            const coords = feature.geometry.coordinates.slice();
+            const props  = feature.properties || {};
+
+            const nom       = props.nom || 'Entitat';
+            const ambit     = props["àmbit"] || '';
+            const territori = props.territori || '';
+            const adreca    = props["adreça"] || '';
+            const web       = props.web || '';
+            const telefon   = props["telèfon"] || '';
+            const email     = props.email || '';
+            const rmeac     = props.rmeac || '';
+
+            const htmlPopup = `
+              <div class="popup-entitat">
+                <h3><strong>${nom}</strong></h3>
+                <div class="popup-sub">
+                  <span><em>${ambit}</em></span>
+                  <span><em>${territori}</em></span>
+                </div>
+                <hr/>
+                ${adreca  ? `<p><span class="popup-etiqueta">Adreça:</span> ${adreca}</p>` : ''}
+                ${web     ? `<p><span class="popup-etiqueta">Web:</span> <a href="${web}" target="_blank">${web}</a></p>` : ''}
+                ${telefon ? `<p><span class="popup-etiqueta">Telèfon:</span> ${telefon}</p>` : ''}
+                ${email   ? `<p><span class="popup-etiqueta">Email:</span> <a href="mailto:${email}">${email}</a></p>` : ''}
+                ${rmeac   ? `<p><span class="popup-etiqueta">RMEAC:</span> ${rmeac}</p>` : ''}
+              </div>
+            `;
+
+            new mapboxgl.Popup()
+              .setLngLat(coords)
+              .setHTML(htmlPopup)
+              .addTo(map);
+          });
+
+          map.on('mouseenter', 'entitats_terrassa_punts', () => {
+            map.getCanvas().style.cursor = 'pointer';
+          });
+
+          map.on('mouseleave', 'entitats_terrassa_punts', () => {
+            map.getCanvas().style.cursor = '';
+          });
+
+          // Rellenar selects y eventos
+          populateFilters(originalData);
+          setupFilterEvents();
+        });
+    });
+
+    function populateFilters(data) {
+      const territoriSelect = document.getElementById('filter-territori');
+      const ambitSelect     = document.getElementById('filter-ambit');
+
+      const territoris = new Set();
+      const ambits     = new Set();
+
+      data.features.forEach(f => {
+        const p = f.properties || {};
+        if (p.territori) territoris.add(p.territori);
+        if (p["àmbit"])  ambits.add(p["àmbit"]);
+      });
+
+      Array.from(territoris).sort().forEach(t => {
+        const opt = document.createElement('option');
+        opt.value = t;
+        opt.textContent = t;
+        territoriSelect.appendChild(opt);
+      });
+
+      Array.from(ambits).sort().forEach(a => {
+        const opt = document.createElement('option');
+        opt.value = a;
+        opt.textContent = a;
+        ambitSelect.appendChild(opt);
+      });
+    }
+
+    function setupFilterEvents() {
+      const searchInput      = document.getElementById('search');
+      const territoriSelect  = document.getElementById('filter-territori');
+      const ambitSelect      = document.getElementById('filter-ambit');
+
+      function applyFilters() {
+        if (!originalData) return;
+
+        const text       = searchInput.value.toLowerCase().trim();
+        const territoriV = territoriSelect.value;
+        const ambitV     = ambitSelect.value;
+
+        const filtered = {
+          ...originalData,
+          features: originalData.features.filter(f => {
+            const p = f.properties || {};
+            const nom       = (p.nom || '').toLowerCase();
+            const territori = p.territori || '';
+            const ambit     = p["àmbit"] || '';
+
+            const matchText      = !text || nom.includes(text);
+            const matchTerritori = !territoriV || territori === territoriV;
+            const matchAmbit     = !ambitV || ambit === ambitV;
+
+            return matchText && matchTerritori && matchAmbit;
+          })
+        };
+
+        map.getSource('entitats_terrassa').setData(filtered);
+      }
+
+      searchInput.addEventListener('input', applyFilters);
+      territoriSelect.addEventListener('change', applyFilters);
+      ambitSelect.addEventListener('change', applyFilters);
+    }
+  </script>
+</body>
+</html>
